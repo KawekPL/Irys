@@ -1,21 +1,32 @@
-# Irys
+# Jaki to irys?
 
-[Otwórz aplikację](https://irys.yellowmushroom-43842e1d.polandcentral.azurecontainerapps.io/) · [Testy i wdrożenia](https://github.com/KawekPL/Irys/actions)
+[Uruchom aplikację w Azure](https://irys.yellowmushroom-43842e1d.polandcentral.azurecontainerapps.io/)
 
-Podaj długość i szerokość płatka. Irys wskazuje jeden z trzech gatunków, pokazuje kolejne decyzje drzewa i zaznacza pomiar na wykresie. Spróbuj przy długości **4,5 cm** przesunąć szerokość z **1,6 na 1,7 cm**. Przekroczysz próg drugiego rozgałęzienia.
+To mój projekt zaliczeniowy z SUML. Aplikacja rozpoznaje trzy gatunki irysa na podstawie długości i szerokości płatka. Zależało mi na tym, żeby dało się łatwo wyjaśnić każdy wynik, dlatego wybrałem drzewo decyzyjne o maksymalnej głębokości 2.
 
-## Uruchomienie
+Przy długości **4,5 cm** i szerokości **1,6 cm** model wskazuje *Iris versicolor*. Wystarczy zwiększyć szerokość do **1,7 cm**, żeby wynik zmienił się na *Iris virginica*. Pod wynikiem widać próg 1,65 cm, który drzewo wyznaczyło podczas treningu.
 
-Z katalogu repozytorium z działającym Dockerem w trybie kontenerów Linux wykonaj
+## Jak działa aplikacja?
+
+Z czterech cech w zbiorze Iris wybrałem dwie, żeby dało się pokazać wszystko na jednym wykresie. Kolorowe punkty to kwiaty ze zbioru treningowego, a czarny romb to pomiar ustawiony suwakami.
+
+- [model.py](model.py) odpowiada za podział danych, trening drzewa i odczytanie reguł, które doprowadziły do wyniku.
+- W [app.py](app.py) jest interfejs w Streamlit. Po przesunięciu suwaka Streamlit wykonuje skrypt od początku. Dzięki `st.cache_resource` model zostaje w pamięci, więc nie trzeba go za każdym razem trenować.
+
+Ze 150 przykładów 120 posłużyło do treningu, a 30 do testu. Przy tym podziale model poprawnie rozpoznał **28 z 30 kwiatów**. Raz zaklasyfikował *versicolor* jako *virginica*, a raz odwrotnie. Pod wykresem można rozwinąć wyniki testu i sprawdzić wymiary obu kwiatów.
+
+## Jak uruchomić projekt u siebie?
+
+Po pobraniu repozytorium otwórz terminal w katalogu projektu. Jeśli masz uruchomionego Dockera, wystarczą dwie komendy.
 
 ```powershell
 docker build -t irys .
 docker run --rm -p 127.0.0.1:8501:8501 irys
 ```
 
-Otwórz [localhost na porcie 8501](http://127.0.0.1:8501). Zakończ przez Ctrl+C. Budowanie obrazu wymaga połączenia z internetem. Aplikacja nie pobiera danych podczas predykcji.
+Aplikacja będzie dostępna pod adresem [http://127.0.0.1:8501](http://127.0.0.1:8501). Żeby ją zatrzymać, naciśnij Ctrl+C.
 
-Do pracy z kodem w PowerShell można użyć lokalnego Pythona 3.12
+Bez Dockera można użyć Pythona 3.12. Poniższe polecenia w PowerShellu tworzą środowisko, instalują biblioteki, uruchamiają testy i na końcu samą aplikację.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -24,25 +35,14 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.address=127.0.0.1
 ```
 
-## Jak działa model
+## Wdrożenie w Azure
 
-[model.py](model.py) pobiera zbiór [Iris z biblioteki scikit-learn](https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_iris.html). Spośród czterech cech wybiera dwie związane z płatkiem. Dzięki temu wszystkie wejścia widać na płaskim wykresie. Źródło zbioru to [R. A. Fisher, Iris, UCI](https://doi.org/10.24432/C56C76), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Biblioteka dostarcza wersję z poprawkami dwóch rekordów względem pierwotnego pliku UCI.
+Do utworzenia zasobów w Azure użyłem [Terraforma](infra/). Azure Container Registry przechowuje obrazy Dockera, a Azure Container Apps uruchamia z nich aplikację. Po przerwie pierwsze wejście na stronę może chwilę potrwać, bo Azure uruchamia wtedy kontener od nowa.
 
-Podział z zachowaniem proporcji klas i `random_state=42` daje 120 obserwacji treningowych i 30 testowych. Drzewo ma głębokość najwyżej 2. Progi wybiera algorytm. [app.py](app.py) pokazuje reguły odczytane z tego samego drzewa, które wykonuje predykcję. Model uczy się przy pierwszym użyciu w procesie i jest przechowywany w pamięci przez `st.cache_resource`. Tak mały zbiór pozwala uniknąć osobnego serwera modelu i przechowywania pliku z wagami.
+Za CI/CD odpowiada [GitHub Actions](.github/workflows/release.yml). Po wysłaniu zmian w kodzie na gałąź `main` GitHub sprawdza konfigurację Terraforma, buduje obraz na podstawie [Dockerfile](Dockerfile) i uruchamia [testy](test_app.py) w kontenerze. Jeśli wszystko przejdzie, wysyła obraz do rejestru, wdraża nową wersję i sprawdza, czy aplikacja odpowiada.
 
-Wynik dla tego podziału to **28/30 poprawnych odpowiedzi**. Pozostałe dwie mylą *versicolor* z *virginica*. Wynik dotyczy jednej małej próby. Model nie wykrywa innych gatunków ani nietypowych kombinacji wymiarów. Aplikacja ma cel edukacyjny.
+[Historia wdrożeń](https://github.com/KawekPL/Irys/actions) · [Konfiguracja Azure krok po kroku](infra/README.md)
 
-## Jak zmiana trafia do chmury
+## Dane
 
-```text
-GitHub → GitHub Actions → Azure Container Registry → Azure Container Apps
-          testy i budowa     prywatne obrazy          Streamlit na porcie 8501
-                                                              ↑
-                                                    przeglądarka przez HTTPS
-```
-
-- [Dockerfile](Dockerfile) tworzy obraz z przypiętą wersją Pythona, zależnościami i kodem. Proces działa jako użytkownik bez uprawnień administratora.
-- [Terraform](infra/) opisuje infrastrukturę i uprawnienia. Stan pozostaje na komputerze operatora. [Instrukcja wdrożenia](infra/README.md) opisuje pierwsze uruchomienie.
-- [GitHub Actions](.github/workflows/release.yml) sprawdza format i poprawność Terraform, buduje obraz i wykonuje [testy](test_app.py) wewnątrz kontenera. Zmiany w pull requeście kończą się na weryfikacji.
-- Po zmianie na `main` poza samą dokumentacją workflow loguje się przez OIDC, publikuje przetestowany obraz z tagiem commitu i wdraża go według skrótu SHA-256. Sprawdza obraz gotowej rewizji i adres `/_stcore/health`. Poprzedni obraz można wdrożyć ponownie po jego skrócie.
-- Skala 0–1 ogranicza liczbę replik. Po przerwie pierwszy start może potrwać dłużej. Sonda sprawdza działanie Streamlit. Jakość modelu sprawdzają testy na stałej próbce. Brak etykiet od użytkowników uniemożliwia obliczenie trafności dla bieżącego ruchu.
+[R. A. Fisher, Iris, UCI](https://doi.org/10.24432/C56C76) w wersji dostępnej w [scikit-learn](https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_iris.html). Licencja [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
