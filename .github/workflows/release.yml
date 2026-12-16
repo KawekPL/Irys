@@ -1,0 +1,68 @@
+name: Testy i wdrożenie
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: irys-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGE: acrirys14055600.azurecr.io/irys:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.16.5
+
+      - name: Sprawdź konfigurację infrastruktury
+        working-directory: infra
+        run: |
+          terraform fmt -check
+          terraform init -backend=false -lockfile=readonly
+          terraform validate
+
+      - name: Zbuduj obraz i przetestuj aplikację w kontenerze
+        run: |
+          docker build --provenance=false -t "$IMAGE" .
+          docker run --rm -v "$PWD/test_app.py:/app/test_app.py:ro" "$IMAGE" python -m unittest -v
+
+      - name: Zaloguj się do Azure przez OIDC
+        if: github.event_name == 'push'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Opublikuj obraz i wdróż go w Azure Container Apps
+        if: github.event_name == 'push'
+        run: |
+          az acr login --name acrirys14055600
+          docker push "$IMAGE"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          revision=$(az containerapp update -g rg-irys -n irys --image "$digest" --query properties.latestRevisionName -o tsv)
+          for attempt in {1..24}; do
+            active=$(az containerapp show -g rg-irys -n irys --query properties.latestReadyRevisionName -o tsv)
+            if [ "$active" = "$revision" ]; then break; fi
+            sleep 5
+          done
+          test "$active" = "$revision"
+          deployed=$(az containerapp revision show -g rg-irys -n irys --revision "$active" --query 'properties.template.containers[0].image' -o tsv)
+          test "$deployed" = "$digest"
+          url=$(az containerapp show -g rg-irys -n irys --query properties.configuration.ingress.fqdn -o tsv)
+          curl --fail --retry 8 --retry-all-errors --retry-delay 5 --max-time 60 "https://$url/_stcore/health"
