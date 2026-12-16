@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!app.py
+!model.py
+!.streamlit/
+!.streamlit/config.toml
