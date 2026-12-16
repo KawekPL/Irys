@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.streamlit/secrets.toml
+.env
+*.tfstate*
+*.tfvars
+*.tfvars.json
+*.tfplan
+.terraform/
+crash.log
