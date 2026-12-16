@@ -55,14 +55,13 @@ jobs:
           az acr login --name acrirys14055600
           docker push "$IMAGE"
           digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
-          revision=$(az containerapp update -g rg-irys -n irys --image "$digest" --query properties.latestRevisionName -o tsv)
+          az containerapp update -g rg-irys -n irys --image "$digest" -o none
+          query="[?properties.active && properties.healthState=='Healthy' && to_string(properties.trafficWeight)=='100'].properties.template.containers[0].image"
           for attempt in {1..24}; do
-            active=$(az containerapp show -g rg-irys -n irys --query properties.latestReadyRevisionName -o tsv)
-            if [ "$active" = "$revision" ]; then break; fi
+            deployed=$(az containerapp revision list -g rg-irys -n irys --query "$query" -o tsv)
+            if [ "$deployed" = "$digest" ]; then break; fi
             sleep 5
           done
-          test "$active" = "$revision"
-          deployed=$(az containerapp revision show -g rg-irys -n irys --revision "$active" --query 'properties.template.containers[0].image' -o tsv)
           test "$deployed" = "$digest"
           url=$(az containerapp show -g rg-irys -n irys --query properties.configuration.ingress.fqdn -o tsv)
           curl --fail --retry 8 --retry-all-errors --retry-delay 5 --max-time 60 "https://$url/_stcore/health"

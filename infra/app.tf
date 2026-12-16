@@ -18,6 +18,11 @@ resource "azurerm_container_app" "irys" {
   template {
     min_replicas = 0
     max_replicas = 1
+    http_scale_rule {
+      name                = "http-scaler"
+      concurrent_requests = "10"
+    }
+
     container {
       name   = "irys"
       image  = "${azurerm_container_registry.images.login_server}/irys:bootstrap"
@@ -34,15 +39,23 @@ resource "azurerm_container_app" "irys" {
   ingress {
     external_enabled = true
     target_port      = 8501
+    transport        = "http"
     traffic_weight {
       latest_revision = true
       percentage      = 100
     }
   }
 
-  # Terraform ustawia obraz startowy. Kolejne wersje wdraża GitHub Actions.
   lifecycle {
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [
+      # Wydanie i 100% ruchu na aktywnej rewizji sprawdza GitHub Actions.
+      template[0].container[0].image,
+      ingress[0].traffic_weight,
+      # API tego środowiska pomija te trzy ustawienia domyślne przy odczycie.
+      template[0].cooldown_period_in_seconds,
+      template[0].polling_interval_in_seconds,
+      template[0].container[0].readiness_probe[0].transport,
+    ]
   }
 }
 
